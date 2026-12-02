@@ -55,7 +55,12 @@ button,textarea,input,select{font:inherit;color:inherit}
 .btn:disabled{opacity:.4;cursor:not-allowed}
 #paravos{display:none;margin-top:8px;background:var(--grafito);color:var(--tiza);border:0;border-radius:3px;padding:8px 14px 8px 9px;font-weight:500;font-size:13px;cursor:pointer;box-shadow:var(--sombra);align-items:center;gap:9px}
 #paravos b{background:var(--rojo);color:#fff;border-radius:2px;min-width:20px;height:20px;display:grid;place-items:center;font-size:12px;font-family:var(--m)}
-#resumen{top:150px;left:12px;width:290px;padding:14px 16px;max-height:calc(100vh - 280px);overflow:auto}
+#cuenta{display:none;margin-top:9px;border:0;background:var(--grafito);color:var(--tiza);border-radius:2px;padding:5px 9px;font-family:var(--m);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;cursor:pointer;white-space:nowrap}
+#cuenta b{color:#E3BC98;font-weight:500}
+.numform{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin:10px 0}
+.numform label{font-size:12px;color:var(--gris);display:grid;gap:4px}
+.numform input{width:100%;min-width:0;border:1px solid var(--linea);border-radius:3px;padding:9px 10px;background:#fff;font-size:15px;font-family:var(--m)}
+#resumen{top:178px;left:12px;width:290px;padding:14px 16px;max-height:calc(100vh - 280px);overflow:auto}
 #resumen h2,.panel h3{font-family:var(--m);font-weight:500;font-size:10.5px;text-transform:uppercase;letter-spacing:.14em;color:var(--gris);margin:0 0 8px}
 .num{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--linea);border:1px solid var(--linea);margin-bottom:12px}
 .num div{background:var(--tiza);padding:9px 10px}
@@ -342,6 +347,7 @@ body.con-panel #resumen{opacity:0;pointer-events:none}
     <div class="tarj marca">
       <h1>GROSO<span>Oficina</span></h1>
       <div class="sub" id="sub">cargando…</div>
+      <button id="cuenta" title="Números de la marca y metas"></button>
     </div>
     <button id="paravos"><b>0</b><span></span></button>
   </div>
@@ -994,7 +1000,7 @@ function aplicarEstados(of) {
 }
 
 // ---------- cámara
-let viaje = null;
+let viaje = null, ultimaMision = '';
 const casa = () => {
   const a = innerWidth / innerHeight;
   const d = a > 1.25 ? 41 : a > .8 ? 50 : 64;
@@ -1143,12 +1149,16 @@ function pintar() {
   const n = of.numeros || {}, u = of.uso || {};
   const dias = n.lanzamiento ? Math.ceil((new Date(n.lanzamiento + 'T00:00:00-03:00') - Date.now()) / 86400000) : null;
   const mc = n.marca || {}, hoyISO = new Date().toISOString().slice(0, 10);
+  const fl = n.lanzamiento ? `${n.lanzamiento.slice(8, 10)}/${n.lanzamiento.slice(5, 7)}` : '';
+  $('#cuenta').style.display = n.lanzamiento ? 'inline-block' : 'none';
+  $('#cuenta').innerHTML = dias == null ? '' : dias > 1 ? `Faltan <b>${dias} días</b> · ${fl}` : dias === 1 ? `<b>Mañana</b> se lanza` : dias === 0 ? '<b>Hoy es el lanzamiento</b>' : `Lanzado hace ${-dias} días · números`;
   const ETAPAS = [{n: 0, nombre: 'Los cimientos', hasta: '2026-11-26', metas: [['Seguidores', 'seguidores_ig', 300], ['Anotados en la lista', 'anotados_lista', 150]]},
     {n: 1, nombre: 'Lanzamiento', hasta: '2026-12-31', metas: [['Seguidores', 'seguidores_ig', 1500], ['Pedidos', 'pedidos', 100]]}];
   const et = ETAPAS.find(x => hoyISO <= x.hasta);
   const mision = et ? `<div class="mision"><small>Etapa ${et.n} del plan</small><div class="et">${esc(et.nombre.toUpperCase())}</div>${et.metas.map(([t, k, meta]) => { const v = Number(mc[k]) || 0;
     return `<div class="meta"><div><span>${esc(t)}</span><span>${v} / ${meta}</span></div><div class="barra"><span style="width:${Math.min(100, Math.round(v / meta * 100))}%"></span></div></div>`; }).join('')}
     <div class="pie">${dias != null && dias >= 0 ? `Faltan ${dias} días para el lanzamiento · ` : ''}${n.decisiones || 0} decisiones tomadas${mc.fecha ? ` · números del ${esc(String(mc.fecha).slice(8, 10))}/${esc(String(mc.fecha).slice(5, 7))}` : ''}</div></div>` : '';
+  ultimaMision = mision;
   $('#resumen').innerHTML = `${mision}<h2>Esta semana</h2>
     <div class="num"><div><small>Pedidos</small><b>${n.pedidos_semana ?? '—'}</b></div><div><small>Ventas</small><b>${n.ventas_semana != null ? plata(n.ventas_semana) : '—'}</b></div>
     <div><small>Socios</small><b>${n.socios ?? '—'}</b></div><div><small>${dias != null && dias >= 0 ? 'Lanzamiento' : 'Velocidad'}</small><b>${dias != null && dias >= 0 ? dias + ' d' : (n.velocidad ?? '—')}</b></div></div>
@@ -1772,6 +1782,41 @@ async function guardarRitmo(e) {
     toast(`Listo: ${e.nombre} pasa a "${e.horario.toLowerCase()}". Corre desde el próximo turno.`);
   } catch (err) { toast('No se pudo guardar el ritmo: ' + err.message); }
 }
+// ---------- números de la marca (metricas/semanal.csv): los carga Mateo desde acá, los usan Desarrollo, Marketing y la Jefa
+const CAMPOS_NUM = [['seguidores_ig', 'Seguidores IG'], ['seguidores_tiktok', 'Seguidores TikTok'], ['anotados_lista', 'Anotados en la lista'],
+  ['alcance_ig_7d', 'Alcance IG (7 días)'], ['visitas_web', 'Visitas a la web (7 días)'], ['gasto_anuncios', 'Gasto en anuncios']];
+function abrirNumeros() {
+  const mc = ((datos || {}).numeros || {}).marca || {};
+  abrirPanel(`<div class="cab2"><h2>Números</h2></div>${ultimaMision}
+    <h3 style="margin-top:14px">Cargar los de hoy</h3>
+    <div class="nota">Con esto Desarrollo arma el tablero y la Jefa ve si vamos a la meta. Dejá vacío lo que no sepas.${mc.fecha ? ` Los últimos son del ${esc(String(mc.fecha).slice(8, 10))}/${esc(String(mc.fecha).slice(5, 7))}.` : ''}</div>
+    <div class="numform">${CAMPOS_NUM.map(([k, t]) => `<label>${esc(t)}<input id="num-${k}" inputmode="numeric" placeholder="${esc(String(mc[k] ?? ''))}"></label>`).join('')}</div>
+    <button class="btn primario" id="b-numeros" style="width:100%;padding:12px">Guardar números</button>`);
+  $('#b-numeros').onclick = guardarNumeros;
+}
+async function guardarNumeros() {
+  const nuevos = {};
+  for (const [k] of CAMPOS_NUM) { const v = $('#num-' + k).value.replace(/[^\d]/g, ''); if (v) nuevos[k] = v; }
+  if (!Object.keys(nuevos).length) return toast('No cargaste ningún número.');
+  if (!token) return avisarFallo('Para guardar hace falta conectar la oficina con tu clave de GitHub (botón Conectar).');
+  const b = $('#b-numeros'); b.disabled = true; b.textContent = 'Guardando…';
+  try {
+    for (let i = 0; i < 3; i++) {
+      const {sha, texto} = await leerArchivo('metricas/semanal.csv', '');
+      const lineas = (texto || '').split(/\r?\n/).filter(x => x.trim());
+      const cab = (lineas[0] || 'fecha,' + CAMPOS_NUM.map(x => x[0]).join(',') + ',notas').split(',');
+      const hoy = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+      let fila = lineas.length > 1 && lineas[lineas.length - 1].startsWith(hoy + ',') ? lineas.pop().split(',') : cab.map(c => c === 'fecha' ? hoy : '');
+      cab.forEach((c, j) => { if (nuevos[c] != null) fila[j] = nuevos[c]; });
+      const txt = [cab.join(','), ...lineas.slice(1), fila.join(',')].join('\n') + '\n';
+      try { await escribirArchivo('metricas/semanal.csv', txt, sha, 'Oficina: números de la marca'); break; }
+      catch (e) { if (!String(e.message).includes('cambió recién') || i === 2) throw e; }
+    }
+    datos.numeros = datos.numeros || {}; datos.numeros.marca = {...(datos.numeros.marca || {}), ...Object.fromEntries(Object.entries(nuevos).map(([k, v]) => [k, Number(v)])), fecha: new Date().toISOString().slice(0, 10)};
+    toast('Números guardados.'); cerrar(); pintar();
+  } catch (err) { b.disabled = false; b.textContent = 'Guardar números'; avisarFallo('No se guardaron los números: ' + err.message); }
+}
+
 async function marcarHecho(id, como) {
   try {
     await cambiarJSON('estado/hechos.json', d => { d[id] = {como, cuando: new Date().toISOString().slice(0, 16)}; }, `Oficina: ${id} (${como})`);
@@ -1925,6 +1970,7 @@ $('#visor-volver').onclick = () => cerrarVisor();
 addEventListener('hashchange', () => { const id = decodeURIComponent(location.hash.slice(1)); if (!datos || !id) return; ['reunion', 'paravos', 'producto', 'guiones', 'influencers'].includes(id) ? abrirVista(id) : abrir(id); });
 $('#velo').onclick = cerrar;
 $('#paravos').onclick = () => abrirVista('paravos');
+$('#cuenta').onclick = abrirNumeros;
 $('#b-vista').onclick = () => { cerrar(); vistaGeneral(); };
 $('#b-actualizar').onclick = () => { toast('Actualizando…'); cargar(); };
 $('#b-pausa').onclick = alternarPausa;
