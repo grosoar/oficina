@@ -373,7 +373,7 @@ body.con-panel #resumen{opacity:0;pointer-events:none}
 <div class="velo" id="velo"></div>
 <aside class="panel" id="panel" aria-live="polite"></aside>
 <div class="toast" id="toast" role="status"></div>
-<div id="fallo" style="display:none;position:fixed;left:12px;bottom:96px;z-index:10;max-width:min(520px,calc(100vw - 24px));background:#B5462F;color:#fff;border-radius:4px;padding:10px 14px;font:12px/1.4 var(--m);box-shadow:var(--sombra)"></div>
+<div id="fallo" style="display:none;position:fixed;left:12px;top:12px;z-index:10;max-width:min(520px,calc(100vw - 24px));background:#B5462F;color:#fff;border-radius:4px;padding:10px 14px;font:12px/1.4 var(--m);box-shadow:var(--sombra)"></div>
 <div id="visor" role="dialog" aria-label="Diseño"><button class="btn" id="visor-volver">← Volver a la oficina</button><div id="visor-cuerpo"></div></div>
 
 <script type="module">
@@ -451,7 +451,8 @@ async function cargar() {
         const hechos = JSON.parse(await gh('/contents/estado/hechos.json?ref=main', {permitir404: true}, 'application/vnd.github.raw+json').then(t => t || '{}'));
         datos.pendientes = (datos.pendientes || []).filter(p => !hechos[p.id]);
       } catch (e) { /* si no se puede, queda lo del último turno */ }
-    } catch (e) { toast('No pude leer GitHub: ' + e.message); }
+      recuperarBorrador();
+    } catch (e) { toast('No pude leer GitHub: ' + e.message); if (/venció|permisos/.test(e.message)) avisarFallo('La clave de GitHub ' + (/venció/.test(e.message) ? 'venció o no sirve' : 'no tiene permiso') + ': lo que contestes no se va a guardar en la oficina. Pegá una clave nueva en la configuración.'); }
   }
   pintar();
 }
@@ -1235,7 +1236,7 @@ function escenasDe(clave) {
       let antes = '';
       if (x && !habló.has(it.qid)) { habló.add(it.qid); antes = 'Esta semana: ' + corto(x.hizo, 240); }
       sc.push({qid: it.qid, tipo: 'pregunta', antes, resumen: corto(it.titulo || it.texto, 70), texto: it.texto + (it.sub ? ' ' + corto(it.sub, 170) : ''), fichas: it.fichas, ops: it.ops, libre: it.libre || !it.ops.length,
-        alElegir: v => { (it.k === 'p' ? borrador.respuestas : borrador.decisiones)[it.id] = v; }});
+        alElegir: v => { (it.k === 'p' ? borrador.respuestas : borrador.decisiones)[it.id] = v; guardarBorrador(); guardarRespuestas({silencioso: true}); }});
     }
     cierre('jefa', 'Listo. Guardo todo y se lo paso al equipo.');
     sc[sc.length - 1].guarda = true;
@@ -1346,7 +1347,7 @@ function pintarEscena() {
 }
 async function cerrarEscena(e) {
   const j = enJuego, rec = $('#j-recap');
-  if (e.guarda && (Object.keys(borrador.respuestas).length || Object.keys(borrador.decisiones).length)) await guardarRespuestas();
+  if (e.guarda) await guardarRespuestas({silencioso: true});
   if (enJuego !== j || !rec) return;
   const saltadas = Object.keys(j.estado).filter(k => j.estado[k] === 'skip');
   const hechas = Object.keys(j.log).length, tot = (datos.numeros || {}).decisiones || 0, quedan = Math.max((datos.pendientes || []).length, saltadas.length);
@@ -1563,11 +1564,11 @@ function abrirVista(cual, refresco, lista) {
   conectarTema();
 }
 ELEGIR.reunion = (it, op) => {
-  (it.k === 'p' ? borrador.respuestas : borrador.decisiones)[it.id] = op.v;
+  (it.k === 'p' ? borrador.respuestas : borrador.decisiones)[it.id] = op.v; guardarBorrador();
   const t = document.getElementById('lib-reunion-' + it.id); if (t) t.value = '';
   avanzar('reunion'); abrirVista('reunion', true);
 };
-LIBRE.reunion = (it, txt) => { borrador.respuestas[it.id] = txt; avanzar('reunion'); abrirVista('reunion', true); };
+LIBRE.reunion = (it, txt) => { borrador.respuestas[it.id] = txt; guardarBorrador(); avanzar('reunion'); abrirVista('reunion', true); };
 ELEGIR.producto = (it, op) => { avanzar('producto', true); decidirPropuesta(it.ref.archivo, op.v, it.ref.id); };
 ELEGIR.influencers = (it, op) => { avanzar('influencers', true); decidirInfluencer(it.ref.usuario, op.v); };
 ELEGIR.guiones = (it, op) => { avanzar('guiones', true); decidirGuion(it.ref.archivo, op.v, it.ref.titulo); };
@@ -1790,20 +1791,54 @@ async function decidirPropuesta(archivo, decision, pid) {
     pintar();
   } catch (err) { toast('No se pudo guardar: ' + err.message); }
 }
-async function guardarRespuestas() {
+// lo contestado en la reunión queda también en este navegador hasta que GitHub lo confirma:
+// si se corta internet, se cierra la página o la clave venció, no se pierde y se sube solo la próxima vez
+const BORR = 'groso_oficina_borrador';
+const hayBorrador = () => Object.keys(borrador.respuestas).length + Object.keys(borrador.decisiones).length;
+function guardarBorrador() {
+  const r = datos && datos.reunion;
+  guardado(BORR, hayBorrador() && r && r.archivo ? JSON.stringify({archivo: r.archivo, respuestas: borrador.respuestas, decisiones: borrador.decisiones}) : '');
+}
+async function recuperarBorrador() {
+  let b = null; try { b = JSON.parse(guardado(BORR) || 'null'); } catch (e) {}
+  const r = datos && datos.reunion;
+  if (!b || !b.archivo) return;
+  if (r && b.archivo === r.archivo) {
+    borrador.respuestas = Object.assign({}, b.respuestas, borrador.respuestas); borrador.decisiones = Object.assign({}, b.decisiones, borrador.decisiones);
+    if (token) await guardarRespuestas({silencioso: true});
+  } else if (token) {  // eran de una reunión anterior: van a su archivo
+    try {
+      await cambiarJSON(b.archivo, d => { d.respuestas = Object.assign(d.respuestas || {}, b.respuestas); d.decisiones = Object.assign(d.decisiones || {}, b.decisiones); }, 'Oficina: respuestas de la reunión (pendientes)');
+      guardado(BORR, ''); toast('Subí las respuestas que habían quedado sin guardar.');
+    } catch (err) { avisarFallo('Quedaron respuestas sin guardar de la reunión anterior: ' + err.message + '. Siguen en este navegador.'); }
+  }
+}
+let filaGuardar = Promise.resolve();
+function guardarRespuestas(opc) { filaGuardar = filaGuardar.then(() => subirRespuestas(opc && opc.silencioso)); return filaGuardar; }
+async function subirRespuestas(silencioso) {
   document.querySelectorAll('[data-resp]').forEach(t => { if (t.value.trim()) borrador.respuestas[t.dataset.resp] = t.value.trim(); });
   const r = datos.reunion;
-  if (!Object.keys(borrador.respuestas).length && !Object.keys(borrador.decisiones).length) return toast('No hay respuestas nuevas para guardar.');
+  const resp = Object.assign({}, borrador.respuestas), dec = Object.assign({}, borrador.decisiones);
+  if (!Object.keys(resp).length && !Object.keys(dec).length) { if (!silencioso) toast('No hay respuestas nuevas para guardar.'); return; }
+  guardarBorrador();
+  if (!token) return avisarFallo('Tus respuestas NO se guardaron en la oficina: falta la clave. Quedaron en este navegador; pegá la clave en la configuración y se suben solas.');
   try {
-    await cambiarJSON(r.archivo, d => { d.respuestas = Object.assign(d.respuestas || {}, borrador.respuestas); d.decisiones = Object.assign(d.decisiones || {}, borrador.decisiones); }, 'Oficina: respuestas de la reunión');
-    r.respuestas = Object.assign(r.respuestas || {}, borrador.respuestas); r.decisiones = Object.assign(r.decisiones || {}, borrador.decisiones);
+    await cambiarJSON(r.archivo, d => { d.respuestas = Object.assign(d.respuestas || {}, resp); d.decisiones = Object.assign(d.decisiones || {}, dec); }, 'Oficina: respuestas de la reunión');
+    r.respuestas = Object.assign(r.respuestas || {}, resp); r.decisiones = Object.assign(r.decisiones || {}, dec);
+    // se borra solo lo que subió: lo que contestaste mientras tanto sale en la vuelta siguiente
+    for (const k in resp) if (borrador.respuestas[k] === resp[k]) delete borrador.respuestas[k];
+    for (const k in dec) if (borrador.decisiones[k] === dec[k]) delete borrador.decisiones[k];
+    guardarBorrador();
+    const f = document.getElementById('fallo'); if (f && /respuestas/.test(f.textContent)) f.style.display = 'none';
     r.sin_responder = (r.preguntas || []).filter(p => !String(r.respuestas[p.id] || '').trim()).length;
     r.ideas_sin_decidir = (r.ideas || []).filter(i => !r.decisiones[i.id]).length;
-    borrador.respuestas = {}; borrador.decisiones = {};
     datos.pendientes = (datos.pendientes || []).filter(p => p.id !== 'reunion' || r.sin_responder || r.ideas_sin_decidir);
-    toast('Guardado. El equipo lo lee en su próximo turno.');
-    pintar();
-  } catch (err) { toast('No se pudo guardar: ' + err.message); }
+    if (!silencioso) toast('Guardado. El equipo lo lee en su próximo turno.');
+    if (!enJuego) pintar();
+  } catch (err) {
+    avisarFallo(`No se guardaron ${Object.keys(resp).length + Object.keys(dec).length} respuesta(s) de la reunión: ${err.message}. Quedaron en este navegador y se suben solas cuando la clave ande` + (/venció|permisos/.test(err.message) ? ' (pegá una clave nueva en la configuración).' : '.'));
+    toast('No se pudo guardar: ' + err.message);
+  }
 }
 async function mandarTema() {
   const txt = $('#t-tema').value.trim().replace(/\s+/g, ' ');
